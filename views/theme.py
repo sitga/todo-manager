@@ -1,10 +1,14 @@
 """
-主题配置模块 - 支持浅色/深色主题
+主题配置模块 - 支持浅色/深色主题和自动切换
 """
+from datetime import datetime
 
 
 class Theme:
     """主题配置类"""
+
+    # 自动主题模式
+    AUTO_MODE_ENABLED = False
 
     # 浅色主题配色
     LIGHT = {
@@ -124,3 +128,42 @@ def toggle_theme():
     """切换全局主题"""
     global theme
     theme.toggle()
+
+
+def is_auto_theme_enabled():
+    """检查自动主题模式是否启用"""
+    return Theme.AUTO_MODE_ENABLED
+
+
+def enable_auto_theme():
+    """启用自动主题模式"""
+    Theme.AUTO_MODE_ENABLED = True
+
+
+def disable_auto_theme():
+    """禁用自动主题模式"""
+    Theme.AUTO_MODE_ENABLED = False
+
+
+def toggle_auto_theme():
+    """切换自动主题模式"""
+    Theme.AUTO_MODE_ENABLED = not Theme.AUTO_MODE_ENABLED
+
+
+def get_theme_by_time():
+    """根据系统时间获取应该使用的主题
+    6:00-18:00 浅色主题
+    18:00-次日6:00 深色主题
+    """
+    now = datetime.now()
+    hour = now.hour
+    return "light" if 6 <= hour < 18 else "dark"
+
+
+def apply_auto_theme():
+    """应用自动主题（如果启用）"""
+    if Theme.AUTO_MODE_ENABLED:
+        target_theme = get_theme_by_time()
+        set_theme(target_theme)
+        return True
+    return False

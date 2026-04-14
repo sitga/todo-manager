@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 from models.todo import TodoItem, TodoManager, Category, Priority
 from models.storage import Storage
-from views.theme import get_theme, toggle_theme
+from views.theme import get_theme, toggle_theme, toggle_auto_theme, is_auto_theme_enabled, apply_auto_theme, get_theme_by_time
 from views.todo_dialog import TodoDialog
 from views.todo_list_item import TodoListItem
 
@@ -37,12 +37,20 @@ class MainWindow:
         self.current_filter = "all"  # all, work, study, life, completed, incomplete
         self.search_keyword = ""
         
+        # 排序状态
+        self.sort_by = "priority"  # priority, due_date, created_at
+        self.sort_reverse = True  # True=降序(高->低,新->旧), False=升序(低->高,旧->新,近->远)
+        
+        # 批量选择
+        self.selected_todos = set()
+        
         # 列表项组件缓存
         self.todo_items = {}
         
         # 创建UI
         self._create_menu()
         self._create_toolbar()
+        self._create_stats_panel()
         self._create_filter_bar()
         self._create_list_area()
         self._create_status_bar()
@@ -52,6 +60,12 @@ class MainWindow:
         
         # 检查到期提醒
         self.root.after(1000, self._check_due_reminders)
+        
+        # 启动自动主题检查
+        self.root.after(1000, self._check_auto_theme)
+        
+        # 初始化自动主题按钮状态
+        self._update_auto_theme_button()
         
         # 绑定窗口关闭
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -77,6 +91,8 @@ class MainWindow:
         view_menu = tk.Menu(menubar, tearoff=0)
         menubar.add_cascade(label="视图", menu=view_menu)
         view_menu.add_checkbutton(label="窗口置顶", command=self._toggle_topmost)
+        view_menu.add_separator()
+        view_menu.add_checkbutton(label="自动主题模式", command=self._toggle_auto_theme)
         view_menu.add_separator()
         view_menu.add_command(label="切换主题", command=self._toggle_theme)
         
@@ -140,6 +156,224 @@ class MainWindow:
                                font=self.theme.get_font("normal"),
                                bg=colors["bg_secondary"], fg=colors["fg_primary"])
         search_label.pack(side=tk.LEFT, padx=(0, 5))
+        
+        # 批量操作按钮
+        self._create_batch_operations()
+
+    def _create_batch_operations(self):
+        """创建批量操作按钮"""
+        colors = self.theme.colors
+        
+        batch_frame = tk.Frame(self.toolbar, bg=colors["bg_secondary"])
+        batch_frame.pack(side=tk.LEFT, padx=15, pady=8)
+        
+        # 全选按钮
+        select_all_btn = tk.Button(batch_frame, text="全选", command=self._select_all,
+                                  font=self.theme.get_font("small"),
+                                  bg=colors["bg_tertiary"], fg=colors["fg_primary"],
+                                  activebackground=colors["accent"],
+                                  activeforeground="white",
+                                  relief=tk.FLAT, cursor="hand2", padx=10, pady=2)
+        select_all_btn.pack(side=tk.LEFT, padx=(0, 5))
+        
+        # 取消全选按钮
+        deselect_all_btn = tk.Button(batch_frame, text="取消全选", command=self._deselect_all,
+                                    font=self.theme.get_font("small"),
+                                    bg=colors["bg_tertiary"], fg=colors["fg_primary"],
+                                    activebackground=colors["accent"],
+                                    activeforeground="white",
+                                    relief=tk.FLAT, cursor="hand2", padx=10, pady=2)
+        deselect_all_btn.pack(side=tk.LEFT, padx=(0, 5))
+        
+        # 批量标记完成按钮
+        batch_complete_btn = tk.Button(batch_frame, text="批量完成", command=self._batch_complete,
+                                      font=self.theme.get_font("small"),
+                                      bg=colors["success"], fg="white",
+                                      activebackground="#388e3c",
+                                      activeforeground="white",
+                                      relief=tk.FLAT, cursor="hand2", padx=10, pady=2)
+        batch_complete_btn.pack(side=tk.LEFT, padx=(0, 5))
+        
+        # 批量修改分类按钮
+        self.batch_category_btn = tk.Menubutton(batch_frame, text="批量分类",
+                                               font=self.theme.get_font("small"),
+                                               bg=colors["bg_tertiary"], fg=colors["fg_primary"],
+                                               activebackground=colors["accent"],
+                                               activeforeground="white",
+                                               relief=tk.FLAT, cursor="hand2", padx=10, pady=2)
+        self.batch_category_btn.pack(side=tk.LEFT, padx=(0, 5))
+        
+        category_menu = tk.Menu(self.batch_category_btn, tearoff=0)
+        self.batch_category_btn.config(menu=category_menu)
+        category_menu.add_command(label="工作", command=lambda: self._batch_change_category(Category.WORK))
+        category_menu.add_command(label="学习", command=lambda: self._batch_change_category(Category.STUDY))
+        category_menu.add_command(label="生活", command=lambda: self._batch_change_category(Category.LIFE))
+        
+        # 批量删除按钮
+        batch_delete_btn = tk.Button(batch_frame, text="批量删除", command=self._batch_delete,
+                                    font=self.theme.get_font("small"),
+                                    bg=colors["error"], fg="white",
+                                    activebackground="#d32f2f",
+                                    activeforeground="white",
+                                    relief=tk.FLAT, cursor="hand2", padx=10, pady=2)
+        batch_delete_btn.pack(side=tk.LEFT)
+        
+        # 选中计数标签
+        self.selected_count_label = tk.Label(batch_frame, text="(已选: 0)",
+                                            font=self.theme.get_font("small"),
+                                            bg=colors["bg_secondary"], fg=colors["fg_secondary"])
+        self.selected_count_label.pack(side=tk.LEFT, padx=(10, 0))
+        
+        self.batch_buttons = [select_all_btn, deselect_all_btn, batch_complete_btn, batch_delete_btn]
+
+    def _on_select_todo(self, todo_id, selected):
+        """选择待办回调"""
+        if selected:
+            self.selected_todos.add(todo_id)
+        else:
+            self.selected_todos.discard(todo_id)
+        self._update_selected_count()
+
+    def _update_selected_count(self):
+        """更新选中数量显示"""
+        count = len(self.selected_todos)
+        self.selected_count_label.config(text=f"(已选: {count})")
+
+    def _select_all(self):
+        """全选当前筛选的待办"""
+        todos = self._get_filtered_todos()
+        for todo in todos:
+            self.selected_todos.add(todo.id)
+            if todo.id in self.todo_items:
+                self.todo_items[todo.id].set_selected(True)
+        self._update_selected_count()
+
+    def _deselect_all(self):
+        """取消全选"""
+        for todo_id in list(self.selected_todos):
+            if todo_id in self.todo_items:
+                self.todo_items[todo_id].set_selected(False)
+        self.selected_todos.clear()
+        self._update_selected_count()
+
+    def _batch_complete(self):
+        """批量标记完成"""
+        if not self.selected_todos:
+            messagebox.showinfo("提示", "请先选择待办事项", parent=self.root)
+            return
+        
+        count = len(self.selected_todos)
+        for todo_id in list(self.selected_todos):
+            todo = self.todo_manager.get(todo_id)
+            if todo:
+                todo.mark_complete()
+        self.save_data()
+        self._deselect_all()
+        self.refresh_list()
+        self.status_label.config(text=f"已批量标记 {count} 项待办为完成")
+
+    def _batch_change_category(self, category):
+        """批量修改分类"""
+        if not self.selected_todos:
+            messagebox.showinfo("提示", "请先选择待办事项", parent=self.root)
+            return
+        
+        count = len(self.selected_todos)
+        for todo_id in list(self.selected_todos):
+            self.todo_manager.update(todo_id, category=category)
+        self.save_data()
+        self._deselect_all()
+        self.refresh_list()
+        self.status_label.config(text=f"已批量修改 {count} 项待办分类为 {category.value}")
+
+    def _batch_delete(self):
+        """批量删除"""
+        if not self.selected_todos:
+            messagebox.showinfo("提示", "请先选择待办事项", parent=self.root)
+            return
+        
+        count = len(self.selected_todos)
+        if messagebox.askyesno("确认删除", f"确定要删除选中的 {count} 项待办吗？", parent=self.root):
+            for todo_id in list(self.selected_todos):
+                self.todo_manager.delete(todo_id)
+            self.save_data()
+            self.selected_todos.clear()
+            self._update_selected_count()
+            self.refresh_list()
+            self.status_label.config(text=f"已批量删除 {count} 项待办")
+
+    def _create_stats_panel(self):
+        """创建统计面板"""
+        colors = self.theme.colors
+        
+        self.stats_panel = tk.Frame(self.root, bg=colors["bg_primary"], height=90)
+        self.stats_panel.pack(fill=tk.X, padx=15, pady=10)
+        self.stats_panel.pack_propagate(False)
+        
+        # 统计卡片容器
+        stats_container = tk.Frame(self.stats_panel, bg=colors["bg_primary"])
+        stats_container.pack(fill=tk.BOTH, expand=True)
+        
+        # 总待办数卡片
+        self.total_card = self._create_stat_card(stats_container, "总计", "0", colors["accent"])
+        self.total_card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 8))
+        
+        # 已完成卡片
+        self.completed_card = self._create_stat_card(stats_container, "已完成", "0", colors["success"])
+        self.completed_card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 8))
+        
+        # 未完成卡片
+        self.incomplete_card = self._create_stat_card(stats_container, "未完成", "0", colors["warning"])
+        self.incomplete_card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 8))
+        
+        # 工作分类卡片
+        self.work_card = self._create_stat_card(stats_container, "工作", "0", colors["category_work"])
+        self.work_card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 8))
+        
+        # 学习分类卡片
+        self.study_card = self._create_stat_card(stats_container, "学习", "0", colors["category_study"])
+        self.study_card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 8))
+        
+        # 生活分类卡片
+        self.life_card = self._create_stat_card(stats_container, "生活", "0", colors["category_life"])
+        self.life_card.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+    def _create_stat_card(self, parent, title, value, color):
+        """创建单个统计卡片"""
+        colors = self.theme.colors
+        
+        card = tk.Frame(parent, bg=colors["bg_secondary"], relief=tk.FLAT, padx=10, pady=8)
+        
+        value_label = tk.Label(card, text=value,
+                              font=self.theme.get_font("xlarge", "bold"),
+                              bg=colors["bg_secondary"], fg=color)
+        value_label.pack(anchor=tk.CENTER)
+        
+        title_label = tk.Label(card, text=title,
+                              font=self.theme.get_font("small"),
+                              bg=colors["bg_secondary"], fg=colors["fg_secondary"])
+        title_label.pack(anchor=tk.CENTER)
+        
+        card.value_label = value_label
+        return card
+
+    def _update_stats(self):
+        """更新统计数据"""
+        todos = self.todo_manager.get_all()
+        
+        total = len(todos)
+        completed = len([t for t in todos if t.completed])
+        incomplete = total - completed
+        work = len([t for t in todos if t.category == Category.WORK])
+        study = len([t for t in todos if t.category == Category.STUDY])
+        life = len([t for t in todos if t.category == Category.LIFE])
+        
+        self.total_card.value_label.config(text=str(total))
+        self.completed_card.value_label.config(text=str(completed))
+        self.incomplete_card.value_label.config(text=str(incomplete))
+        self.work_card.value_label.config(text=str(work))
+        self.study_card.value_label.config(text=str(study))
+        self.life_card.value_label.config(text=str(life))
 
     def _create_filter_bar(self):
         """创建筛选栏"""
@@ -171,14 +405,23 @@ class MainWindow:
             btn.pack(side=tk.LEFT, padx=(15 if filter_key == "all" else 5, 0), pady=8)
             self.filter_buttons[filter_key] = btn
         
+        # 自动主题按钮
+        self.auto_theme_btn = tk.Button(self.filter_bar, text="自动主题: 关", command=self._toggle_auto_theme,
+                                        font=self.theme.get_font("small"),
+                                        bg=colors["bg_tertiary"], fg=colors["fg_primary"],
+                                        activebackground=colors["accent"],
+                                        activeforeground="white",
+                                        relief=tk.FLAT, cursor="hand2", padx=12, pady=2)
+        self.auto_theme_btn.pack(side=tk.RIGHT, padx=(15, 5), pady=8)
+        
         # 主题切换按钮
-        theme_btn = tk.Button(self.filter_bar, text="切换主题", command=self._toggle_theme,
-                             font=self.theme.get_font("small"),
-                             bg=colors["bg_tertiary"], fg=colors["fg_primary"],
-                             activebackground=colors["accent"],
-                             activeforeground="white",
-                             relief=tk.FLAT, cursor="hand2", padx=12, pady=2)
-        theme_btn.pack(side=tk.RIGHT, padx=15, pady=8)
+        self.theme_btn = tk.Button(self.filter_bar, text="切换主题", command=self._toggle_theme,
+                                  font=self.theme.get_font("small"),
+                                  bg=colors["bg_tertiary"], fg=colors["fg_primary"],
+                                  activebackground=colors["accent"],
+                                  activeforeground="white",
+                                  relief=tk.FLAT, cursor="hand2", padx=12, pady=2)
+        self.theme_btn.pack(side=tk.RIGHT, padx=(5, 15), pady=8)
         
         # 置顶按钮
         self.topmost_btn = tk.Button(self.filter_bar, text="置顶", command=self._toggle_topmost,
@@ -189,7 +432,68 @@ class MainWindow:
                                     relief=tk.FLAT, cursor="hand2", padx=12, pady=2)
         self.topmost_btn.pack(side=tk.RIGHT, padx=5, pady=8)
         
+        # 排序下拉菜单
+        self._create_sort_menu()
+        
         self._update_filter_buttons()
+
+    def _create_sort_menu(self):
+        """创建排序菜单"""
+        colors = self.theme.colors
+        
+        sort_frame = tk.Frame(self.filter_bar, bg=colors["bg_primary"])
+        sort_frame.pack(side=tk.LEFT, padx=15, pady=8)
+        
+        sort_label = tk.Label(sort_frame, text="排序: ",
+                             font=self.theme.get_font("small"),
+                             bg=colors["bg_primary"], fg=colors["fg_primary"])
+        sort_label.pack(side=tk.LEFT)
+        
+        # 排序按钮菜单
+        self.sort_btn = tk.Menubutton(sort_frame, text="优先级 ↓",
+                                      font=self.theme.get_font("small"),
+                                      bg=colors["bg_tertiary"], fg=colors["fg_primary"],
+                                      activebackground=colors["accent"],
+                                      activeforeground="white",
+                                      relief=tk.FLAT, cursor="hand2", padx=12, pady=2)
+        self.sort_btn.pack(side=tk.LEFT)
+        
+        sort_menu = tk.Menu(self.sort_btn, tearoff=0)
+        self.sort_btn.config(menu=sort_menu)
+        
+        # 优先级排序
+        sort_menu.add_command(label="优先级 (高→低)", command=lambda: self._set_sort("priority", True))
+        sort_menu.add_command(label="优先级 (低→高)", command=lambda: self._set_sort("priority", False))
+        sort_menu.add_separator()
+        # 截止日期排序
+        sort_menu.add_command(label="截止日期 (近→远)", command=lambda: self._set_sort("due_date", False))
+        sort_menu.add_command(label="截止日期 (远→近)", command=lambda: self._set_sort("due_date", True))
+        sort_menu.add_separator()
+        # 创建时间排序
+        sort_menu.add_command(label="创建时间 (新→旧)", command=lambda: self._set_sort("created_at", True))
+        sort_menu.add_command(label="创建时间 (旧→新)", command=lambda: self._set_sort("created_at", False))
+        
+        self._update_sort_button_text()
+
+    def _set_sort(self, sort_by, reverse):
+        """设置排序规则"""
+        self.sort_by = sort_by
+        self.sort_reverse = reverse
+        self._update_sort_button_text()
+        self.refresh_list()
+
+    def _update_sort_button_text(self):
+        """更新排序按钮文本"""
+        sort_labels = {
+            ("priority", True): "优先级 ↓",
+            ("priority", False): "优先级 ↑",
+            ("due_date", False): "日期 ↑",
+            ("due_date", True): "日期 ↓",
+            ("created_at", True): "创建 ↓",
+            ("created_at", False): "创建 ↑",
+        }
+        text = sort_labels.get((self.sort_by, self.sort_reverse), "排序")
+        self.sort_btn.config(text=text)
 
     def _create_list_area(self):
         """创建列表区域"""
@@ -253,16 +557,62 @@ class MainWindow:
                                     insertbackground=colors["fg_primary"],
                                     highlightbackground=colors["border"],
                                     highlightcolor=colors["border_focus"])
+                    elif isinstance(child, tk.Button):
+                        if child.cget("text") == "批量删除":
+                            child.config(bg=colors["error"], fg="white")
+                        elif child.cget("text") == "批量完成":
+                            child.config(bg=colors["success"], fg="white")
+                        else:
+                            child.config(bg=colors["bg_tertiary"], fg=colors["fg_primary"],
+                                        activebackground=colors["accent"], activeforeground="white")
+                    elif isinstance(child, tk.Menubutton):
+                        child.config(bg=colors["bg_tertiary"], fg=colors["fg_primary"],
+                                    activebackground=colors["accent"], activeforeground="white")
             elif isinstance(widget, tk.Button):
                 widget.config(bg=colors["accent"], fg="white",
                              activebackground=colors["accent_hover"])
         
         # 更新筛选栏
         self.filter_bar.config(bg=colors["bg_primary"])
+        special_buttons = [self.theme_btn, self.auto_theme_btn, self.topmost_btn]
         for widget in self.filter_bar.winfo_children():
-            if isinstance(widget, tk.Button):
+            if isinstance(widget, tk.Button) and widget not in special_buttons:
                 widget.config(bg=colors["bg_tertiary"], fg=colors["fg_primary"],
                              activebackground=colors["accent"], activeforeground="white")
+            elif isinstance(widget, tk.Frame):
+                widget.config(bg=colors["bg_primary"])
+                for child in widget.winfo_children():
+                    if isinstance(child, tk.Label):
+                        child.config(bg=colors["bg_primary"], fg=colors["fg_primary"])
+                    elif isinstance(child, tk.Menubutton):
+                        child.config(bg=colors["bg_tertiary"], fg=colors["fg_primary"],
+                                    activebackground=colors["accent"], activeforeground="white")
+        
+        # 单独更新特殊按钮
+        self._update_auto_theme_button()
+        self.theme_btn.config(bg=colors["bg_tertiary"], fg=colors["fg_primary"],
+                             activebackground=colors["accent"], activeforeground="white")
+        self.topmost_btn.config(bg=colors["bg_tertiary"], fg=colors["fg_primary"],
+                               activebackground=colors["accent"], activeforeground="white")
+        
+        # 更新统计面板
+        self.stats_panel.config(bg=colors["bg_primary"])
+        for container in self.stats_panel.winfo_children():
+            if isinstance(container, tk.Frame):
+                container.config(bg=colors["bg_primary"])
+                for card in container.winfo_children():
+                    if isinstance(card, tk.Frame):
+                        card.config(bg=colors["bg_secondary"])
+                        for label in card.winfo_children():
+                            if isinstance(label, tk.Label):
+                                label.config(bg=colors["bg_secondary"])
+                        # 更新颜色
+                        card.value_label.config(fg=colors["accent"] if card == self.total_card else
+                                               colors["success"] if card == self.completed_card else
+                                               colors["warning"] if card == self.incomplete_card else
+                                               colors["category_work"] if card == self.work_card else
+                                               colors["category_study"] if card == self.study_card else
+                                               colors["category_life"])
         
         # 更新列表区域
         self.canvas_frame.config(bg=colors["bg_primary"])
@@ -323,12 +673,21 @@ class MainWindow:
                 keyword in t.category.value.lower()
             )]
         
-        # 按优先级和日期排序
-        todos.sort(key=lambda t: (
-            t.completed,  # 未完成的在前
-            -({Priority.HIGH: 3, Priority.MEDIUM: 2, Priority.LOW: 1}.get(t.priority, 0)),  # 高优先级在前
-            t.due_date or "9999-99-99"  # 有日期的在前
-        ))
+        # 按用户选择的规则排序
+        if self.sort_by == "priority":
+            priority_order = {Priority.HIGH: 3, Priority.MEDIUM: 2, Priority.LOW: 1}
+            todos.sort(key=lambda t: (t.completed, -priority_order.get(t.priority, 0) if self.sort_reverse else priority_order.get(t.priority, 0)))
+        elif self.sort_by == "due_date":
+            def get_date(todo):
+                if todo.due_date:
+                    try:
+                        return datetime.strptime(todo.due_date, "%Y-%m-%d")
+                    except ValueError:
+                        pass
+                return datetime.max
+            todos.sort(key=lambda t: (t.completed, get_date(t)), reverse=self.sort_reverse)
+        elif self.sort_by == "created_at":
+            todos.sort(key=lambda t: (t.completed, t.created_at), reverse=self.sort_reverse)
         
         return todos
 
@@ -365,9 +724,14 @@ class MainWindow:
                 item = TodoListItem(self.list_frame, todo,
                                    on_toggle=self._toggle_todo,
                                    on_edit=self._edit_todo,
-                                   on_delete=self._delete_todo)
+                                   on_delete=self._delete_todo,
+                                   on_select=self._on_select_todo,
+                                   selected=todo.id in self.selected_todos)
                 item.pack(fill=tk.X, pady=(0, 8))
                 self.todo_items[todo.id] = item
+        
+        # 更新统计面板
+        self._update_stats()
         
         # 更新状态栏
         total = len(self.todo_manager.get_all())
@@ -445,12 +809,58 @@ class MainWindow:
 
     def _toggle_theme(self):
         """切换主题"""
+        disable_auto_theme()
         toggle_theme()
         self.theme = get_theme()
         self._apply_theme()
         self._update_filter_buttons()
+        self._update_auto_theme_button()
         self.refresh_list()
         self.status_label.config(text=f"已切换到{'深色' if self.theme.is_dark() else '浅色'}主题")
+
+    def _toggle_auto_theme(self):
+        """切换自动主题模式"""
+        toggle_auto_theme()
+        self._update_auto_theme_button()
+        if is_auto_theme_enabled():
+            # 立即应用一次自动主题
+            apply_auto_theme()
+            self.theme = get_theme()
+            self._apply_theme()
+            self._update_filter_buttons()
+            self.refresh_list()
+            self.status_label.config(text=f"已启用自动主题模式，当前为{'深色' if self.theme.is_dark() else '浅色'}主题")
+        else:
+            self.status_label.config(text="已关闭自动主题模式")
+
+    def _update_auto_theme_button(self):
+        """更新自动主题按钮文本"""
+        enabled = is_auto_theme_enabled()
+        colors = self.theme.colors
+        text = "自动主题: 开" if enabled else "自动主题: 关"
+        if enabled:
+            self.auto_theme_btn.config(text=text, bg=colors["accent"], fg="white")
+        else:
+            self.auto_theme_btn.config(text=text, bg=colors["bg_tertiary"], fg=colors["fg_primary"])
+
+    def _check_auto_theme(self):
+        """检查是否需要自动切换主题"""
+        try:
+            if is_auto_theme_enabled():
+                target_theme = get_theme_by_time()
+                current_theme = "dark" if self.theme.is_dark() else "light"
+                if target_theme != current_theme:
+                    apply_auto_theme()
+                    self.theme = get_theme()
+                    self._apply_theme()
+                    self._update_filter_buttons()
+                    self._update_auto_theme_button()
+                    self.refresh_list()
+                    self.status_label.config(text=f"自动切换到{'深色' if self.theme.is_dark() else '浅色'}主题")
+        except Exception as e:
+            print(f"自动主题检查出错: {e}")
+        # 每分钟检查一次
+        self.root.after(60000, self._check_auto_theme)
 
     def _check_due_reminders(self):
         """检查到期提醒"""
