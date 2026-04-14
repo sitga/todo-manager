@@ -188,8 +188,29 @@ class TodoManager:
                 results.append(todo)
         return results
 
+    def sort(self, sort_by="priority", reverse=True):
+        """通用排序方法
+        sort_by: priority, due_date, created_at
+        reverse: True=降序, False=升序
+        """
+        if sort_by == "priority":
+            priority_order = {Priority.HIGH: 3, Priority.MEDIUM: 2, Priority.LOW: 1}
+            return sorted(self.todos, key=lambda t: priority_order.get(t.priority, 0), reverse=reverse)
+        elif sort_by == "due_date":
+            def get_date(todo):
+                if todo.due_date:
+                    try:
+                        return datetime.strptime(todo.due_date, "%Y-%m-%d")
+                    except ValueError:
+                        pass
+                return datetime.max if reverse else datetime.min
+            return sorted(self.todos, key=get_date, reverse=not reverse)
+        elif sort_by == "created_at":
+            return sorted(self.todos, key=lambda t: t.created_at, reverse=reverse)
+        return self.todos.copy()
+
     def sort_by_date(self, reverse=False):
-        """按日期排序"""
+        """按日期排序（近->远 = reverse=False, 远->近 = reverse=True）"""
         def get_date(todo):
             if todo.due_date:
                 try:
@@ -200,9 +221,13 @@ class TodoManager:
         return sorted(self.todos, key=get_date, reverse=reverse)
 
     def sort_by_priority(self, reverse=True):
-        """按优先级排序（高->低）"""
+        """按优先级排序（高->低 = reverse=True, 低->高 = reverse=False）"""
         priority_order = {Priority.HIGH: 3, Priority.MEDIUM: 2, Priority.LOW: 1}
         return sorted(self.todos, key=lambda t: priority_order.get(t.priority, 0), reverse=reverse)
+
+    def sort_by_created(self, reverse=True):
+        """按创建时间排序（新->旧 = reverse=True, 旧->新 = reverse=False）"""
+        return sorted(self.todos, key=lambda t: t.created_at, reverse=reverse)
 
     def clear_completed(self):
         """清除已完成的待办事项"""

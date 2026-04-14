@@ -9,11 +9,13 @@ from models.todo import Priority, Category
 class TodoListItem(tk.Frame):
     """待办事项列表项"""
 
-    def __init__(self, parent, todo, on_toggle=None, on_edit=None, on_delete=None, **kwargs):
+    def __init__(self, parent, todo, on_toggle=None, on_edit=None, on_delete=None, on_select=None, selected=False, **kwargs):
         self.todo = todo
         self.on_toggle = on_toggle
         self.on_edit = on_edit
         self.on_delete = on_delete
+        self.on_select = on_select
+        self.selected = selected
         self.theme = get_theme()
         
         colors = self.theme.colors
@@ -26,15 +28,25 @@ class TodoListItem(tk.Frame):
         """创建子组件"""
         colors = self.theme.colors
         
+        # 最左侧：选择复选框（用于批量操作）
+        self.select_var = tk.BooleanVar(value=self.selected)
+        self.select_checkbox = tk.Checkbutton(self, variable=self.select_var,
+                                             command=self._on_select,
+                                             bg=colors["bg_secondary"],
+                                             activebackground=colors["bg_secondary"],
+                                             selectcolor=colors["bg_primary"],
+                                             cursor="hand2")
+        self.select_checkbox.pack(side=tk.LEFT, padx=(0, 8))
+        
         # 左侧：完成复选框
         self.complete_var = tk.BooleanVar(value=self.todo.completed)
-        self.checkbox = tk.Checkbutton(self, variable=self.complete_var,
-                                      command=self._on_toggle,
-                                      bg=colors["bg_secondary"],
-                                      activebackground=colors["bg_secondary"],
-                                      selectcolor=colors["bg_primary"],
-                                      cursor="hand2")
-        self.checkbox.pack(side=tk.LEFT, padx=(0, 10))
+        self.complete_checkbox = tk.Checkbutton(self, variable=self.complete_var,
+                                               command=self._on_toggle,
+                                               bg=colors["bg_secondary"],
+                                               activebackground=colors["bg_secondary"],
+                                               selectcolor=colors["bg_primary"],
+                                               cursor="hand2")
+        self.complete_checkbox.pack(side=tk.LEFT, padx=(0, 10))
         
         # 中间：内容区域
         content_frame = tk.Frame(self, bg=colors["bg_secondary"])
@@ -157,10 +169,44 @@ class TodoListItem(tk.Frame):
         if self.on_edit:
             self.on_edit(self.todo.id)
 
+    def _on_select(self):
+        """选择回调"""
+        self.selected = self.select_var.get()
+        self._update_selection_appearance()
+        if self.on_select:
+            self.on_select(self.todo.id, self.selected)
+
     def _on_delete(self):
         """删除回调"""
         if self.on_delete:
             self.on_delete(self.todo.id)
+
+    def _update_selection_appearance(self):
+        """更新选中状态外观"""
+        colors = self.theme.colors
+        selected_bg = colors["accent"]
+        normal_bg = colors["bg_secondary"]
+        
+        if self.selected:
+            self.config(bg=colors["bg_secondary"], highlightbackground=selected_bg, highlightthickness=2)
+        else:
+            self.config(bg=normal_bg, highlightthickness=0)
+        
+        self.select_checkbox.config(bg=normal_bg)
+        self.complete_checkbox.config(bg=normal_bg)
+        
+        for widget in self.winfo_children():
+            if isinstance(widget, tk.Frame):
+                widget.config(bg=normal_bg)
+                for child in widget.winfo_children():
+                    if isinstance(child, tk.Label):
+                        child.config(bg=normal_bg)
+
+    def set_selected(self, selected):
+        """设置选中状态"""
+        self.selected = selected
+        self.select_var.set(selected)
+        self._update_selection_appearance()
 
     def update_todo(self, todo):
         """更新待办数据"""
