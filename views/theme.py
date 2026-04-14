@@ -1,6 +1,7 @@
 """
 主题配置模块 - 支持浅色/深色主题
 """
+from datetime import datetime
 
 
 class Theme:
@@ -70,6 +71,7 @@ class Theme:
     def __init__(self, theme_name="light"):
         self._theme = self.LIGHT if theme_name == "light" else self.DARK
         self._fonts = self.FONTS.copy()
+        self._auto_theme = False  # 自动主题模式
 
     @property
     def colors(self):
@@ -103,6 +105,31 @@ class Theme:
     def toggle(self):
         """切换主题"""
         self.set_theme("dark" if self._theme["name"] == "light" else "light")
+
+    def set_auto_theme(self, enabled):
+        """设置自动主题模式"""
+        self._auto_theme = enabled
+        if enabled:
+            self._apply_auto_theme()
+
+    def is_auto_theme(self):
+        """检查是否为自动主题模式"""
+        return self._auto_theme
+
+    def _apply_auto_theme(self):
+        """根据当前时间自动切换主题"""
+        current_hour = datetime.now().hour
+        if 6 <= current_hour < 18:
+            self._theme = self.LIGHT
+        else:
+            self._theme = self.DARK
+
+    def check_and_update_auto_theme(self):
+        """检查并更新自动主题（用于定时调用）"""
+        if self._auto_theme:
+            self._apply_auto_theme()
+            return True
+        return False
 
 
 # 全局主题实例
