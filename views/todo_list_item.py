@@ -9,11 +9,15 @@ from models.todo import Priority, Category
 class TodoListItem(tk.Frame):
     """待办事项列表项"""
 
-    def __init__(self, parent, todo, on_toggle=None, on_edit=None, on_delete=None, **kwargs):
+    def __init__(self, parent, todo, on_toggle=None, on_edit=None, on_delete=None,
+                 batch_mode=False, on_select=None, selected=False, **kwargs):
         self.todo = todo
         self.on_toggle = on_toggle
         self.on_edit = on_edit
         self.on_delete = on_delete
+        self.batch_mode = batch_mode
+        self.on_select = on_select
+        self.selected = selected
         self.theme = get_theme()
         
         colors = self.theme.colors
@@ -25,6 +29,17 @@ class TodoListItem(tk.Frame):
     def _create_widgets(self):
         """创建子组件"""
         colors = self.theme.colors
+        
+        # 批量选择复选框（批量模式下显示）
+        if self.batch_mode:
+            self.select_var = tk.BooleanVar(value=self.selected)
+            self.select_checkbox = tk.Checkbutton(self, variable=self.select_var,
+                                                  command=self._on_select,
+                                                  bg=colors["bg_secondary"],
+                                                  activebackground=colors["bg_secondary"],
+                                                  selectcolor=colors["bg_primary"],
+                                                  cursor="hand2")
+            self.select_checkbox.pack(side=tk.LEFT, padx=(0, 5))
         
         # 左侧：完成复选框
         self.complete_var = tk.BooleanVar(value=self.todo.completed)
@@ -161,6 +176,21 @@ class TodoListItem(tk.Frame):
         """删除回调"""
         if self.on_delete:
             self.on_delete(self.todo.id)
+
+    def _on_select(self):
+        """批量选择回调"""
+        if self.on_select:
+            self.on_select(self.todo.id, self.select_var.get())
+
+    def set_batch_mode(self, batch_mode):
+        """设置批量操作模式"""
+        self.batch_mode = batch_mode
+
+    def set_selected(self, selected):
+        """设置选中状态"""
+        self.selected = selected
+        if hasattr(self, 'select_var'):
+            self.select_var.set(selected)
 
     def update_todo(self, todo):
         """更新待办数据"""

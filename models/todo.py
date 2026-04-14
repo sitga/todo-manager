@@ -199,14 +199,31 @@ class TodoManager:
             return datetime.max
         return sorted(self.todos, key=get_date, reverse=reverse)
 
-    def sort_by_priority(self, reverse=True):
-        """按优先级排序（高->低）"""
+    def sort_by_priority(self, reverse=False):
+        """按优先级排序"""
         priority_order = {Priority.HIGH: 3, Priority.MEDIUM: 2, Priority.LOW: 1}
         return sorted(self.todos, key=lambda t: priority_order.get(t.priority, 0), reverse=reverse)
 
-    def clear_completed(self):
-        """清除已完成的待办事项"""
-        self.todos = [t for t in self.todos if not t.completed]
+    def sort_by_created_time(self, reverse=False):
+        """按创建时间排序"""
+        def get_created_time(todo):
+            if todo.created_at:
+                try:
+                    return datetime.fromisoformat(todo.created_at)
+                except ValueError:
+                    pass
+            return datetime.min
+        return sorted(self.todos, key=get_created_time, reverse=reverse)
+
+    def sort_todos(self, sort_key="priority", reverse=False):
+        """通用排序方法"""
+        if sort_key == "priority":
+            return self.sort_by_priority(reverse=reverse)
+        elif sort_key == "due_date":
+            return self.sort_by_date(reverse=reverse)
+        elif sort_key == "created_time":
+            return self.sort_by_created_time(reverse=reverse)
+        return self.todos.copy()
 
     def to_list(self):
         """转换为列表，用于JSON序列化"""
@@ -214,8 +231,12 @@ class TodoManager:
 
     @classmethod
     def from_list(cls, data_list):
-        """从列表创建管理器"""
+        """从列表创建实例"""
         manager = cls()
         for data in data_list:
             manager.add(TodoItem.from_dict(data))
         return manager
+
+    def clear_completed(self):
+        """清除已完成的待办事项"""
+        self.todos = [t for t in self.todos if not t.completed]

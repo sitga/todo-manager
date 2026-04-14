@@ -17,12 +17,16 @@ class Storage:
         
         self.data_dir = data_dir
         self.filepath = os.path.join(data_dir, filename)
+        self.backup_dir = os.path.join(data_dir, "backups")
+        self.max_backups = 10
         self._ensure_directory()
 
     def _ensure_directory(self):
         """确保数据目录存在"""
         if not os.path.exists(self.data_dir):
             os.makedirs(self.data_dir, exist_ok=True)
+        if not os.path.exists(self.backup_dir):
+            os.makedirs(self.backup_dir, exist_ok=True)
 
     def save(self, data):
         """保存数据到JSON文件"""
@@ -30,10 +34,49 @@ class Storage:
             self._ensure_directory()
             with open(self.filepath, 'w', encoding='utf-8') as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
+            self._auto_backup()
             return True
         except (IOError, OSError, json.JSONEncodeError) as e:
             print(f"保存数据失败: {e}")
             return False
+
+    def _auto_backup(self):
+        """自动备份，保留最近N份备份"""
+        if not os.path.exists(self.filepath):
+            return
+        
+        try:
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            backup_filename = f"backup_{timestamp}.json"
+            backup_path = os.path.join(self.backup_dir, backup_filename)
+            
+            with open(self.filepath, 'r', encoding='utf-8') as src:
+                content = src.read()
+            with open(backup_path, 'w', encoding='utf-8') as dst:
+                dst.write(content)
+            
+            self._cleanup_old_backups()
+        except (IOError, OSError) as e:
+            print(f"创建自动备份失败: {e}")
+
+    def _cleanup_old_backups(self):
+        """清理旧备份，只保留最近N份"""
+        try:
+            backup_files = []
+            for filename in os.listdir(self.backup_dir):
+                if filename.startswith("backup_") and filename.endswith(".json"):
+                    filepath = os.path.join(self.backup_dir, filename)
+                    backup_files.append((filepath, os.path.getmtime(filepath)))
+            
+            backup_files.sort(key=lambda x: x[1], reverse=True)
+            
+            for filepath, _ in backup_files[self.max_backups:]:
+                try:
+                    os.remove(filepath)
+                except OSError:
+                    pass
+        except OSError as e:
+            print(f"清理备份失败: {e}")
 
     def load(self):
         """从JSON文件加载数据"""
